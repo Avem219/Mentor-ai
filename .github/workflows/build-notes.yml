@@ -1,0 +1,39 @@
+name: Build Notes
+on:
+  workflow_dispatch:
+  push:
+    paths: ['notes.zip']
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      PASS: 'a86a0905cb1a2cf61bdcc2a45c940149'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: subosito/flutter-action@v2
+        with: { channel: stable }
+      - name: Build and sign
+        run: |
+          unzip -o notes.zip
+          cd notes
+          flutter create --platforms=android --org com.avem219 --project-name quicknotes .
+          cp android_overlay/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
+          flutter pub get
+          mkdir ../out
+          SIGN=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)/apksigner
+          APK=build/app/outputs/flutter-apk/app-release.apk
+          AAB=build/app/outputs/bundle/release/app-release.aab
+          flutter build apk --release --build-number=$GITHUB_RUN_NUMBER --dart-define=TEST_ADS=true
+          $SIGN sign --ks ../release-key.jks --ks-pass env:PASS --out ../out/test-for-me.apk $APK
+          flutter build apk --release --build-number=$GITHUB_RUN_NUMBER
+          $SIGN sign --ks ../release-key.jks --ks-pass env:PASS --out ../out/share-with-people.apk $APK
+          flutter build appbundle --release --build-number=$GITHUB_RUN_NUMBER
+          zip -d $AAB 'META-INF/*.SF' 'META-INF/*.RSA' 'META-INF/MANIFEST.MF' || true
+          jarsigner -keystore ../release-key.jks -storepass:env PASS $AAB upload
+          cp $AAB ../out/play-store.aab
+      - uses: actions/upload-artifact@v4
+        with:
+          name: notes-apps
+          path: out/*
